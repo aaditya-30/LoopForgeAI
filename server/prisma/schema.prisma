@@ -1,0 +1,366 @@
+// LoopForge AI — Prisma Schema (PostgreSQL)
+// Uses DATABASE_URL (pooled/pgbouncer) for runtime queries and DIRECT_URL for migrations.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ─── Users & Companies ─────────────────────────────────────────────────────────
+
+model User {
+  id             String   @id @default(cuid())
+  email          String   @unique
+  name           String
+  passwordHash   String
+  role           String   @default("COMPANY_USER") // COMPANY_MANAGER, COMPANY_USER, ADMIN
+  companyId      String?
+  company        Company? @relation(fields: [companyId], references: [id])
+  approvals      Approval[]
+  auditLogs      AuditLog[]
+  notifications  Notification[]
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model Company {
+  id                String   @id @default(cuid())
+  name              String
+  industry          String
+  description       String?
+  companySize       String?  // SMALL, MEDIUM, LARGE, ENTERPRISE
+  country           String   @default("India")
+  city              String?
+  state             String?
+  address           String?
+  latitude          Float?
+  longitude         Float?
+  productionScale   String?
+  website           String?
+  mainProducts      String?
+  employeeCount     Int?
+  onboardingComplete Boolean @default(false)
+  circularityScore  Float    @default(0)
+  reliabilityScore  Float    @default(80)
+  
+  users             User[]
+  processes         CompanyProcess[]
+  rawMaterials      RawMaterial[]
+  materials         Material[]
+  predictions       ByProductPrediction[]
+  buyerRequirements BuyerRequirement[]
+  sellerMatches     Match[]    @relation("SellerMatches")
+  buyerMatches      Match[]    @relation("BuyerMatches")
+  sellerTransactions Transaction[] @relation("SellerTransactions")
+  buyerTransactions  Transaction[] @relation("BuyerTransactions")
+  impactRecords     ImpactRecord[]
+  carbonRecommendations CarbonRecommendation[]
+  
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+// ─── Production Process ─────────────────────────────────────────────────────────
+
+model CompanyProcess {
+  id               String   @id @default(cuid())
+  companyId        String
+  company          Company  @relation(fields: [companyId], references: [id])
+  description      String   // Raw text description of the manufacturing process
+  analyzedProcess  String?  // JSON: AI-parsed process stages
+  rawMaterialsUsed String?  // JSON: identified raw materials
+  processingStages String?  // JSON: identified processing stages
+  wasteSources     String?  // JSON: identified waste sources
+  emissionSources  String?  // JSON: identified emission sources
+  analysisStatus   String   @default("PENDING") // PENDING, ANALYZING, COMPLETED, FAILED
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+model RawMaterial {
+  id          String   @id @default(cuid())
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id])
+  name        String
+  quantity    Float?
+  unit        String?
+  source      String?
+  properties  String?  // JSON: optional material properties
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// ─── Materials & Predictions ────────────────────────────────────────────────────
+
+model ByProductPrediction {
+  id                 String   @id @default(cuid())
+  companyId          String
+  company            Company  @relation(fields: [companyId], references: [id])
+  processId          String?
+  materialName       String
+  category           String   // BIOMASS, METALS, PLASTICS, CHEMICALS, MINERALS, TEXTILES, PAPER_FIBER, FOOD, CONSTRUCTION, OTHER
+  estimatedQuantity  Float
+  unit               String
+  quantityConfidence Float    // 0-1
+  overallConfidence  String   // HIGH, MEDIUM, LOW
+  properties         String   // JSON: { moisture, cellulose, density, form, etc. }
+  potentialApplications String // JSON: string[]
+  reasoning          String
+  status             String   @default("PENDING") // PENDING, APPROVED, EDITED, REJECTED
+  reviewedBy         String?
+  reviewedAt         DateTime?
+  reviewNotes        String?
+  materialId         String?  @unique // Links to verified Material if approved
+  material           Material? @relation(fields: [materialId], references: [id])
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+}
+
+model Material {
+  id                String   @id @default(cuid())
+  companyId         String
+  company           Company  @relation(fields: [companyId], references: [id])
+  name              String
+  category          String
+  description       String?
+  quantityAvailable Float
+  unit              String
+  pricePerUnit      Float?
+  currency          String   @default("INR")
+  form              String?   // SOLID, LIQUID, GAS, POWDER, FIBER, GRANULAR, SLURRY
+  composition       String?   // JSON: key composition details
+  purity            Float?    // percentage
+  moisture          Float?    // percentage
+  density           Float?
+  particleSize      String?
+  properties        String?   // JSON: additional properties
+  applications      String?   // JSON: string[]
+  availability      String    @default("AVAILABLE") // AVAILABLE, LIMITED, RESERVED, UNAVAILABLE
+  verificationStatus String   @default("AI_PREDICTED") // AI_PREDICTED, MANAGER_VERIFIED, THIRD_PARTY_VERIFIED
+  carbonFootprint   Float?    // kg CO2e per unit
+  virginEquivalentEmissions Float? // kg CO2e per unit if virgin material were used
+  
+  prediction        ByProductPrediction?
+  matches           Match[]
+  transactions      Transaction[]
+  
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+// ─── Buyer Requirements ─────────────────────────────────────────────────────────
+
+model BuyerRequirement {
+  id                  String   @id @default(cuid())
+  companyId           String
+  company             Company  @relation(fields: [companyId], references: [id])
+  title               String?
+  naturalLanguageInput String?  // Original NL input
+  materialClass       String?  // fiber, mineral, metal, etc.
+  category            String?
+  requiredQuantity    Float
+  unit                String
+  physicalForm        String?
+  minPurity           Float?
+  maxMoisture         Float?
+  requiredComposition String?  // JSON
+  particleSize        String?
+  application         String?
+  deliveryLatitude    Float?
+  deliveryLongitude   Float?
+  deliveryCity        String?
+  maxDistance          Float?   // km
+  targetPrice         Float?
+  currency            String   @default("INR")
+  requiredByDate      DateTime?
+  status              String   @default("ACTIVE") // ACTIVE, MATCHED, FULFILLED, CANCELLED
+  matches             Match[]
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+}
+
+// ─── Matching ───────────────────────────────────────────────────────────────────
+
+model Match {
+  id                  String   @id @default(cuid())
+  requirementId       String
+  requirement         BuyerRequirement @relation(fields: [requirementId], references: [id])
+  materialId          String
+  material            Material @relation(fields: [materialId], references: [id])
+  sellerCompanyId     String
+  sellerCompany       Company  @relation("SellerMatches", fields: [sellerCompanyId], references: [id])
+  buyerCompanyId      String
+  buyerCompany        Company  @relation("BuyerMatches", fields: [buyerCompanyId], references: [id])
+  
+  overallScore        Float
+  compatibilityScore  Float
+  compositionScore    Float
+  purityScore         Float
+  moistureScore       Float
+  quantityScore       Float
+  distanceScore       Float
+  carbonScore         Float
+  reliabilityScore    Float
+  
+  distanceKm          Float?
+  estimatedPricePerUnit Float?
+  estimatedTransportCost Float?
+  estimatedCO2Impact  Float?   // kg CO2e for the transaction
+  
+  reasons             String   // JSON: string[]
+  limitations         String?  // JSON: string[]
+  aiExplanation       String?
+  
+  status              String   @default("PENDING") // PENDING, APPROVED, REJECTED, EXPIRED
+  rank                Int      @default(0)
+  
+  approval            Approval?
+  transaction         Transaction?
+  
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+}
+
+// ─── Approvals ──────────────────────────────────────────────────────────────────
+
+model Approval {
+  id              String   @id @default(cuid())
+  matchId         String   @unique
+  match           Match    @relation(fields: [matchId], references: [id])
+  decision        String   // APPROVED, REJECTED, REVIEW_REQUESTED
+  decidedBy       String
+  decidedByUser   User     @relation(fields: [decidedBy], references: [id])
+  reason          String?
+  economicImpact  String?  // JSON
+  carbonImpact    String?  // JSON
+  risks           String?  // JSON
+  createdAt       DateTime @default(now())
+}
+
+// ─── Transactions ───────────────────────────────────────────────────────────────
+
+model Transaction {
+  id                String   @id @default(cuid())
+  matchId           String   @unique
+  match             Match    @relation(fields: [matchId], references: [id])
+  materialId        String
+  material          Material @relation(fields: [materialId], references: [id])
+  sellerCompanyId   String
+  sellerCompany     Company  @relation("SellerTransactions", fields: [sellerCompanyId], references: [id])
+  buyerCompanyId    String
+  buyerCompany      Company  @relation("BuyerTransactions", fields: [buyerCompanyId], references: [id])
+  
+  quantity          Float
+  unit              String
+  pricePerUnit      Float
+  totalPrice        Float
+  currency          String   @default("INR")
+  
+  status            String   @default("PENDING") // PENDING, CONFIRMED, IN_TRANSIT, DELIVERED, COMPLETED, CANCELLED
+  
+  transportMode     String?
+  transportDistance  Float?
+  transportEmissions Float?
+  
+  co2Avoided        Float?
+  wasteDiverted     Float?
+  virginMaterialDisplaced Float?
+  circularValue     Float?
+  
+  expectedDelivery  DateTime?
+  actualDelivery    DateTime?
+  completedAt       DateTime?
+  
+  impactRecord      ImpactRecord?
+  
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+// ─── Impact ─────────────────────────────────────────────────────────────────────
+
+model ImpactRecord {
+  id                     String   @id @default(cuid())
+  companyId              String
+  company                Company  @relation(fields: [companyId], references: [id])
+  transactionId          String?  @unique
+  transaction            Transaction? @relation(fields: [transactionId], references: [id])
+  
+  wasteDiverted          Float    // tonnes
+  co2Avoided             Float    // tonnes CO2e
+  virginMaterialDisplaced Float   // tonnes
+  circularValue          Float    // INR
+  transportEmissions     Float    // tonnes CO2e
+  
+  calculationMethod      String?  // description of how it was calculated
+  assumptions            String?  // JSON: emission factors used
+  
+  period                 String?  // MONTHLY, QUARTERLY, ANNUAL
+  recordDate             DateTime @default(now())
+  createdAt              DateTime @default(now())
+}
+
+// ─── Carbon ─────────────────────────────────────────────────────────────────────
+
+model CarbonRecommendation {
+  id                    String   @id @default(cuid())
+  companyId             String
+  company               Company  @relation(fields: [companyId], references: [id])
+  title                 String
+  description           String
+  currentState          String
+  recommendedChange     String
+  estimatedReduction    Float    // percentage
+  estimatedCostSaving   Float?
+  implementationCost    String?  // LOW, MEDIUM, HIGH
+  complexity            String?  // LOW, MEDIUM, HIGH
+  confidence            String?  // HIGH, MEDIUM, LOW
+  reasoning             String?
+  category              String?  // ENERGY, MATERIAL, TRANSPORT, PROCESS, WASTE
+  status                String   @default("SUGGESTED") // SUGGESTED, ACCEPTED, IN_PROGRESS, IMPLEMENTED, DISMISSED
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+}
+
+// ─── System ─────────────────────────────────────────────────────────────────────
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id])
+  action      String   // PREDICTION_APPROVED, MATCH_APPROVED, TRANSACTION_CREATED, etc.
+  entityType  String   // MATERIAL, MATCH, TRANSACTION, etc.
+  entityId    String
+  details     String?  // JSON: additional context
+  ipAddress   String?
+  createdAt   DateTime @default(now())
+}
+
+model Notification {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id])
+  title       String
+  message     String
+  type        String   // NEW_MATCH, APPROVAL_REQUIRED, VERIFICATION_REQUIRED, TRANSACTION_UPDATE, AI_INSIGHT, CARBON_RECOMMENDATION
+  entityType  String?
+  entityId    String?
+  read        Boolean  @default(false)
+  createdAt   DateTime @default(now())
+}
+
+model MatchingConfig {
+  id                   String @id @default(cuid())
+  compatibilityWeight  Float  @default(0.40)
+  quantityWeight       Float  @default(0.15)
+  distanceWeight       Float  @default(0.15)
+  costWeight           Float  @default(0.10)
+  carbonWeight         Float  @default(0.15)
+  reliabilityWeight    Float  @default(0.05)
+  updatedAt            DateTime @updatedAt
+}
